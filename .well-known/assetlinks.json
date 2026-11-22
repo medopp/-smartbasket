@@ -1,0 +1,8 @@
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": {
+    "namespace": "android_app",
+    "package_name": "ly.com.smartbasket.tracking",
+    "sha256_cert_fingerprints": ["55:04:EB:FD:BE:00:4F:23:C1:A5:6A:B1:A9:9D:B3:9E:B4:EE:98:3E:C1:67:C5:E6:9B:70:7D:77:F8:F4:B4:F9"]
+  }
+}]
