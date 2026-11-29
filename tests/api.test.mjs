@@ -41,3 +41,15 @@ test('only the admin renames a trip; notifications move before shipments and the
  }finally{globalThis.fetch=base}
 });
 test.after(()=>{globalThis.fetch=originalFetch});
+test('login accepts Arabic digits, a trailing space and a bare customer number',async()=>{
+ const {scryptSync}=await import('node:crypto');const hash=scryptSync('pass1234','salt',64).toString('hex');
+ const base=globalThis.fetch;let seen=[],posts=[];
+ globalThis.fetch=async(url,opts={})=>{const u=new URL(url);seen.push(u.pathname+u.search);if(u.pathname.endsWith('/sb_audit')){posts.push(JSON.parse(opts.body));return Response.json([])}if(u.pathname.endsWith('/sb_accounts'))return Response.json(u.search.includes('code=eq.LN-0252')?[{code:'LN-0252',name:'x',role:'customer',active:true,salt:'salt',password_hash:hash}]:[]);if(u.pathname.endsWith('/sb_login_attempt'))return Response.json(true);return Response.json([])};
+ try{
+  const login=(code,password)=>worker.fetch(new Request('https://app.test/api/login',{method:'POST',headers:{Origin:'https://app.test','Content-Type':'application/json'},body:JSON.stringify({code,password})}),env);
+  for(const [code,pw] of [['LN-0252','pass1234'],['٢٥٢','pass١٢٣٤'],['ln-0252 ','pass1234 '],['252','pass1234'],['LN-0252','‏pass1234']])assert.equal((await login(code,pw)).status,200,code+' / '+pw);
+  assert.ok(seen.some(p=>p.includes('sb_sessions')));seen=[];const r=await login('252','pass٩٩٩٩');assert.equal(r.status,401);
+  const failed=posts.find(p=>p.action==='LOGIN_FAILED');assert.equal(failed.after_data.reason,'wrong_password');assert.equal(failed.after_data.arabicDigits,true);assert.ok(!JSON.stringify(failed).includes('٩٩٩٩'));
+  assert.ok(posts.some(p=>p.action==='LOGIN_RESCUED'&&p.after_data.variant==='cleaned'));
+ }finally{globalThis.fetch=base}
+});

@@ -7,6 +7,14 @@ import {customerServices} from './customer-services-api.mjs';
 const fail=(status,message)=>{throw Object.assign(new Error(message),{status})};
 const digest=s=>createHash('sha256').update(s).digest('hex');
 const cleanCode=v=>{const s=String(v??'').trim().toUpperCase();if(!/^[A-Z0-9-]{2,64}$/.test(s))fail(400,'الكود أو رقم التتبع غير صالح.');return s};
+// Phones send Arabic digits, invisible direction marks (copied from WhatsApp) and trailing spaces.
+const invisibleMarks=/[​-‏‪-‮⁦-⁩﻿ ]/g;
+const latinDigits=v=>String(v??'').replace(/[٠-٩]/g,d=>String(d.charCodeAt(0)-0x660)).replace(/[۰-۹]/g,d=>String(d.charCodeAt(0)-0x6F0));
+// Login code: Arabic digits, spaces and a bare number ("252" = LN-0252) are accepted.
+const loginCode=v=>{const s=latinDigits(String(v??'').replace(invisibleMarks,'')).replace(/\s+/g,'').toUpperCase();return /^[0-9]{1,6}$/.test(s)?'LN-'+s.padStart(4,'0'):cleanCode(s)};
+const passwordSpellings=p=>{const clean=latinDigits(p.replace(invisibleMarks,'')).trim(),arabic=p.replace(/[0-9]/g,d=>String.fromCharCode(0x660+Number(d)));return [...new Set([p,clean,arabic])].filter(x=>x.length>0)};
+// What a rejected or rescued password looked like (never the password itself), to see why phones fail.
+const passwordShape=p=>({length:[...p].length,arabicDigits:/[٠-٩۰-۹]/.test(p),edgeSpace:p!==p.trim(),invisible:/[​-‏‪-‮⁦-⁩﻿ ]/.test(p),nonAscii:/[^\x20-\x7E]/.test(p),hasUpper:/[A-Z]/.test(p)});
 const text=(v,max=100)=>{if(typeof v!=='string'||!v.trim()||v.length>max)fail(400,'أكمل البيانات المطلوبة.');return v.trim()};
 const countries=['الصين','الإمارات','السعودية'];
 const modes=['جوي','بحري'];
@@ -238,15 +246,21 @@ export async function handle(req,env){
  if(route==='/api/bootstrap'&&method==='GET')return json({needsSetup:false,requiresSetupKey:true});
  if(route==='/api/setup')fail(403,'إنشاء الحسابات متاح من الإدارة فقط.');
  if(route==='/api/login'&&method==='POST'){
-  const b=await body(req),code=cleanCode(b.code);
+  const b=await body(req),code=loginCode(b.code);
   for(const key of ['ip:'+digest(req.headers.get('CF-Connecting-IP')||'unknown'),'account:'+code])if(!await db('rpc/sb_login_attempt','POST',{p_key:key}))fail(429,'محاولات كثيرة. انتظر دقيقة وأعد المحاولة.');
   if(typeof b.password!=='string'||b.password.length>128)fail(401,'الكود أو كلمة المرور غير صحيحة.');
-  const [u]=await db('sb_accounts?code=eq.'+encodeURIComponent(code));
-  const candidate=scryptSync(b.password,u?.salt||'invalid-account',64);
-  if(!u||!u.active||!timingSafeEqual(candidate,Buffer.from(u.password_hash,'hex')))fail(401,'الكود أو كلمة المرور غير صحيحة.');
+  let [u]=await db('sb_accounts?code=eq.'+encodeURIComponent(code));
+  // Customers know their public LN code; older accounts keep it in the name field.
+  if(!u&&trackingCodePattern.test(code)){const byName=await db('sb_accounts?role=eq.customer&name=eq.'+encodeURIComponent(code));if(byName.length===1)u=byName[0];}
+  const stored=Buffer.from(u?.password_hash||'00'.repeat(64),'hex');
+  const matched=passwordSpellings(b.password).findIndex(p=>{const c=scryptSync(p,u?.salt||'invalid-account',64);return c.length===stored.length&&timingSafeEqual(c,stored)});
+  const device=(req.headers.get('User-Agent')||'').match(/iPhone|iPad|Android|Windows|Macintosh/)?.[0]||'other';
+  const note=(action,data)=>db('sb_audit','POST',{actor:code,entity:'login',entity_id:code,action,after_data:{...data,typedCode:String(b.code??'').slice(0,40),device}}).catch(()=>{});
+  if(!u||!u.active||matched<0){await note('LOGIN_FAILED',{reason:!u?'no_account':!u.active?'inactive':'wrong_password',...passwordShape(b.password)});fail(401,'الكود أو كلمة المرور غير صحيحة.');}
+  if(matched>0||u.code!==String(b.code??''))await note('LOGIN_RESCUED',{variant:['same','cleaned','arabic_digits'][matched],...passwordShape(b.password)});
   const token=randomBytes(32).toString('hex');
   await db('sb_sessions?expires_at=lt.'+encodeURIComponent(new Date().toISOString()),'DELETE');
-  await db('sb_sessions','POST',{token_hash:digest(token),account_code:code,account_salt:u.salt,expires_at:new Date(Date.now()+28800000).toISOString()});
+  await db('sb_sessions','POST',{token_hash:digest(token),account_code:u.code,account_salt:u.salt,expires_at:new Date(Date.now()+28800000).toISOString()});
   return json(publicUser(u),200,{'Set-Cookie':cookie(token)});
  }
  if(route.startsWith('/api/')){
