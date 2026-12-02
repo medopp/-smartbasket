@@ -1,0 +1,35 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {scryptSync} from 'node:crypto';import worker from '../_worker.js';
+const env={SUPABASE_URL:'https://database.test',SUPABASE_SERVICE_ROLE_KEY:'TEST-ONLY',ASSETS:{fetch:async()=>new Response('asset')}};
+const hash=scryptSync('oldpass12','salt',64).toString('hex');
+let role='customer',calls=[],profiles=[],allow=true,missing=false;const original=globalThis.fetch;
+globalThis.fetch=async(url,opts={})=>{const u=new URL(url),method=opts.method||'GET';assert.equal(u.origin,'https://database.test');const data=opts.body&&JSON.parse(opts.body);calls.push({path:u.pathname+u.search,method,body:data});let value=[];
+ if(u.pathname.endsWith('/sb_sessions')&&method==='GET')value=[{account_code:'LN-0055',account_salt:'salt'}];
+ else if(u.pathname.endsWith('/sb_accounts'))value=[{code:'LN-0055',name:'LN-0055',active:true,role,salt:'salt',password_hash:hash,phone:'0911111111'}];
+ else if(u.pathname.endsWith('/sb_login_attempt'))value=allow;
+ else if(u.pathname.endsWith('/sb_customer_profiles')){if(missing)return Response.json({message:'no table'},{status:404});if(method==='PATCH'&&profiles.length)profiles=[{...profiles[0],...data}];if(method==='POST')profiles=[data];value=method==='PATCH'&&!profiles.length?[]:profiles}
+ return Response.json(value);
+};
+const run=async(path,method='GET',data,r='customer',origin='https://app.test')=>{role=r;calls=[];return worker.fetch(new Request('https://app.test'+path,{method,headers:{Cookie:'salla_session='+'a'.repeat(64),Origin:origin,'Content-Type':'application/json'},body:method==='GET'?undefined:JSON.stringify(data||{})}),env)};
+const writes=t=>calls.filter(c=>c.method!=='GET'&&c.path.includes(t));
+test('a customer saves a name and second phone without touching company data',async()=>{profiles=[];
+ const r=await run('/api/me','PATCH',{displayName:'  محمد   علي ',phone2:'٠٩٢ ٥٥٥ ٦٦٧٧',code:'LN-9999',name:'X',phone:'1'});assert.equal(r.status,200);
+ assert.equal(writes('sb_accounts').length,0);assert.equal(profiles[0].code,'LN-0055');assert.equal(profiles[0].display_name,'محمد علي');assert.equal(profiles[0].phone2,'0925556677');
+ assert.equal((await run('/api/me','PATCH',{displayName:'',phone2:''})).status,200);assert.equal(profiles[0].phone2,null);assert.equal(writes('sb_customer_profiles').length,1)});
+test('bad phone and long names are refused',async()=>{for(const b of [{displayName:'a',phone2:'abc'},{displayName:'a'.repeat(61),phone2:''},{displayName:1,phone2:''}]){assert.equal((await run('/api/me','PATCH',b)).status,400);assert.equal(writes('sb_customer_profiles').length,0)}});
+test('staff cannot use the customer page; other sites cannot either',async()=>{for(const r of ['admin','staff','warehouse','accountant'])assert.equal((await run('/api/me','PATCH',{displayName:'a',phone2:''},r)).status,403);assert.equal((await run('/api/me/password','POST',{current:'oldpass12',password:'newpass12'},'staff')).status,403);assert.equal((await run('/api/me','PATCH',{},'customer','https://evil.test')).status,403)});
+test('password needs the current one, is limited, and only changes the signed-in customer',async()=>{
+ assert.equal((await run('/api/me/password','POST',{current:'wrong-one',password:'newpass12'})).status,400);assert.equal(writes('sb_accounts').length,0);
+ assert.equal((await run('/api/me/password','POST',{current:'oldpass12',password:'short'})).status,400);
+ assert.equal((await run('/api/me/password','POST',{current:'oldpass12',password:'oldpass12'})).status,400);
+ assert.equal((await run('/api/me/password','POST',{current:'oldpass12',password:'a        '})).status,400);
+ allow=false;assert.equal((await run('/api/me/password','POST',{current:'oldpass12',password:'newpass12'})).status,429);allow=true;
+ const r=await run('/api/me/password','POST',{current:' oldpass١٢ ',password:'newpass١٢',code:'LN-9999'});assert.equal(r.status,200);
+ const [w]=writes('sb_accounts');assert.equal(w.method,'PATCH');assert.ok(w.path.includes('code=eq.LN-0055'));assert.deepEqual(Object.keys(w.body).sort(),['password_hash','salt']);
+ assert.equal(w.body.password_hash,scryptSync('newpass12',w.body.salt,64).toString('hex'));
+ const s=writes('sb_sessions');assert.equal(s[0].method,'DELETE');assert.equal(s[1].body.account_salt,w.body.salt);assert.match(r.headers.get('Set-Cookie'),/^salla_session=[a-f0-9]{64}; HttpOnly; Secure/)});
+test('state carries the profile to its owner, and works before the table exists',async()=>{profiles=[{code:'LN-0055',display_name:'محمد',phone2:'0925556677'}];
+ let s=await(await run('/api/state')).json();assert.deepEqual(s.user.profile,{displayName:'محمد',phone2:'0925556677'});assert.equal(s.user.name,'LN-0055');
+ missing=true;s=await(await run('/api/state')).json();missing=false;assert.deepEqual(s.user.profile,{displayName:'',phone2:''});
+ s=await(await run('/api/state','GET',null,'admin')).json();assert.equal(s.users[0].profile.phone2,'0925556677')});
+test('server code and SQL are not public',async()=>{for(const p of ['/account-api.mjs','/db/customer-profiles.sql'])assert.equal((await run(p)).status,404)});
+test.after(()=>globalThis.fetch=original);

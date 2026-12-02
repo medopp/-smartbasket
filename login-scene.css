@@ -1,0 +1,60 @@
+/* Calm light colours, white and gold logo (owner, 2026-12-02). Login page only: moving air and sea picture in the header, 3D gold logo behind the login card.
+   Everything is off once the user is signed in (#auth is hidden). Only transforms move, so it stays light on phones. */
+.sky-scene,.logo-stage{display:none}
+body:has(#auth:not([hidden])){background:linear-gradient(#dbe9f4,#e9eff3 45%,#f6efe1) fixed;min-height:100vh;overflow-x:hidden}
+body:has(#auth:not([hidden])) header{position:relative;isolation:isolate;overflow:hidden;min-height:300px;align-items:flex-start;background:#b9d7ea}
+body:has(#auth:not([hidden])) header h1,body:has(#auth:not([hidden])) header p{color:#17395c;text-shadow:0 1px 10px #ffffffd9}
+body:has(#auth:not([hidden])) header p{color:#31557a}
+body:has(#auth:not([hidden])) header>span{background:#ffffffb8;border-color:#ffffff;color:#21466b}
+body:has(#auth:not([hidden])) .demo{background:#fffaf0;color:#7a5a1c}
+body:has(#auth:not([hidden])) details{color:#31557a}
+body:has(#auth:not([hidden])) footer{color:#5c7186}
+body:has(#auth:not([hidden])) main{position:relative;min-height:560px}
+
+/* ---- header picture ---- */
+body:has(#auth:not([hidden])) .sky-scene{display:block;position:absolute;inset:0;z-index:-1;overflow:hidden;direction:ltr;background:linear-gradient(#a9cfe8 0,#c6e0f0 38%,#e6eef0 60%,#fbeacb 80%)}
+.sky-scene *{position:absolute}
+.sky-scene svg *{position:static}
+.sky-sun{width:150px;height:150px;border-radius:50%;left:24%;bottom:14%;background:radial-gradient(circle,#fff6d8 0 22%,#ffd98a88 40%,#ffd98a00 70%)}
+.sky-cloud{width:260px;will-change:transform;animation:sky-drift 95s linear infinite}
+.sky-cloud.c1{top:20%;opacity:.95;animation-delay:-10s}
+.sky-cloud.c2{top:42%;width:360px;opacity:.8;animation-duration:140s;animation-delay:-85s}
+.sky-cloud.c3{top:6%;width:190px;opacity:.8;animation-duration:120s;animation-delay:-60s}
+.sky-plane{width:clamp(150px,21vw,290px);top:21%;left:0;will-change:transform;animation:sky-fly 46s linear infinite;animation-delay:-19s}
+.sky-sea{left:0;right:0;bottom:0;height:23%;background:linear-gradient(#b5dbe4,#8fc3d6 45%,#79b3cb)}
+.sky-glow{left:24%;width:150px;bottom:0;height:23%;background:radial-gradient(50% 100% at 50% 0,#ffe7b0b0,#ffe7b000)}
+.sky-ship{width:clamp(210px,28vw,370px);bottom:9%;left:0;will-change:transform;animation:sky-sail 100s linear infinite;animation-delay:-52s}
+.sky-ship svg,.sky-plane svg{position:relative;display:block}
+.sky-ship svg{width:100%;animation:sky-bob 7s ease-in-out infinite;transform-origin:50% 90%}
+.sky-wave{left:-200px;width:calc(100% + 400px);height:26px;bottom:8%;background:repeat-x 0 0/200px 26px url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='26'%3E%3Cpath d='M0 13q25-13 50 0t50 0 50 0 50 0v13H0z' fill='%2399cbdb'/%3E%3C/svg%3E");will-change:transform;animation:sky-wave 16s linear infinite}
+.sky-wave.w2{bottom:0;opacity:.9;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='26'%3E%3Cpath d='M0 13q25-13 50 0t50 0 50 0 50 0v13H0z' fill='%237fb9d0'/%3E%3C/svg%3E");animation-duration:11s;animation-direction:reverse}
+.sky-shade{inset:0;background:linear-gradient(270deg,#ffffff8c 0,#ffffff00 40%)}
+@keyframes sky-drift{from{transform:translateX(-380px)}to{transform:translateX(100vw)}}
+@keyframes sky-fly{from{transform:translate(-320px,34px) rotate(-5deg)}50%{transform:translate(46vw,6px) rotate(-4deg)}to{transform:translate(104vw,-30px) rotate(-5deg)}}
+@keyframes sky-sail{from{transform:translateX(102vw)}to{transform:translateX(-430px)}}
+@keyframes sky-bob{0%,100%{transform:rotate(-.7deg) translateY(1px)}50%{transform:rotate(.7deg) translateY(-3px)}}
+@keyframes sky-wave{to{transform:translateX(200px)}}
+
+/* ---- 3D logo behind the card ---- */
+body:has(#auth:not([hidden])) #auth{position:relative;z-index:1}
+body:has(#auth:not([hidden])) .logo-stage{display:block;position:absolute;z-index:0;top:-24px;left:50%;width:min(680px,96vw);aspect-ratio:640/746;transform:translateX(-50%);perspective:1300px;pointer-events:none;direction:ltr}
+.logo-stage:before{content:'';position:absolute;inset:-6%;background:radial-gradient(circle,#fffffff2 0,#ffffff00 64%)}
+.logo-3d{position:absolute;inset:0;transform-style:preserve-3d;will-change:transform;animation:logo-turn 16s ease-in-out infinite}
+.logo-3d i{position:absolute;inset:0;background:url(/logo-3d-edge.webp) center/100% 100% no-repeat;transform:translateZ(calc(var(--z)*-4px))}
+.logo-3d i:nth-child(-n+4){filter:brightness(.86) sepia(.28)}
+.logo-3d i:first-child{filter:brightness(.8) sepia(.3) drop-shadow(0 22px 20px #6b7f9340)}
+.logo-3d i.front{background-image:url(/logo-3d.webp);transform:translateZ(1px)}
+@keyframes logo-turn{0%,100%{transform:rotateX(7deg) rotateY(-27deg)}50%{transform:rotateX(-4deg) rotateY(27deg)}}
+body:has(#auth:not([hidden])) #auth article{background:#fffffff7;border-color:#ffffff80;box-shadow:0 24px 60px #4a6a8836}
+
+@media(min-width:1000px){
+ body:has(#auth:not([hidden])) main{min-height:640px}
+ body:has(#auth:not([hidden])) #auth article{margin:56px 40px 0 auto!important;width:430px}
+ body:has(#auth:not([hidden])) .logo-stage{left:0;width:540px;top:-10px;transform:none}
+}
+@media(max-width:999px){
+ body:has(#auth:not([hidden])) main{padding-top:clamp(200px,42vw,300px)}
+ body:has(#auth:not([hidden])) .logo-stage{width:min(400px,78vw);top:0}
+}
+@media(max-width:650px){body:has(#auth:not([hidden])) header{min-height:270px}.sky-plane{top:38%}.sky-sun,.sky-glow{left:8%;width:110px}.sky-sun{height:110px}}
+@media(prefers-reduced-motion:reduce){.sky-scene *,.logo-3d{animation-play-state:paused!important}}

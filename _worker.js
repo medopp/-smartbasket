@@ -3,6 +3,7 @@ import {randomBytes,scryptSync,timingSafeEqual,createHash} from 'node:crypto'; c
 
 import {Buffer} from 'node:buffer';
 import {customerServices} from './customer-services-api.mjs';
+import {customerAccount,loadProfile,loadProfiles} from './account-api.mjs';
 
 const fail=(status,message)=>{throw Object.assign(new Error(message),{status})};
 const digest=s=>createHash('sha256').update(s).digest('hex');
@@ -13,6 +14,8 @@ const latinDigits=v=>String(v??'').replace(/[٠-٩]/g,d=>String(d.charCodeAt(0)-
 // Login code: Arabic digits, spaces and a bare number ("252" = LN-0252) are accepted.
 const loginCode=v=>{const s=latinDigits(String(v??'').replace(invisibleMarks,'')).replace(/\s+/g,'').toUpperCase();return /^[0-9]{1,6}$/.test(s)?'LN-'+s.padStart(4,'0'):cleanCode(s)};
 const passwordSpellings=p=>{const clean=latinDigits(p.replace(invisibleMarks,'')).trim(),arabic=p.replace(/[0-9]/g,d=>String.fromCharCode(0x660+Number(d)));return [...new Set([p,clean,arabic])].filter(x=>x.length>0)};
+const cleanPassword=p=>latinDigits(p.replace(invisibleMarks,'')).trim();
+const checkPassword=(p,u)=>{const stored=Buffer.from(u.password_hash,'hex');return passwordSpellings(p).some(x=>{const c=scryptSync(x,u.salt,64);return c.length===stored.length&&timingSafeEqual(c,stored)})};
 // What a rejected or rescued password looked like (never the password itself), to see why phones fail.
 const passwordShape=p=>({length:[...p].length,arabicDigits:/[٠-٩۰-۹]/.test(p),edgeSpace:p!==p.trim(),invisible:/[​-‏‪-‮⁦-⁩﻿ ]/.test(p),nonAscii:/[^\x20-\x7E]/.test(p),hasUpper:/[A-Z]/.test(p)});
 const text=(v,max=100)=>{if(typeof v!=='string'||!v.trim()||v.length>max)fail(400,'أكمل البيانات المطلوبة.');return v.trim()};
@@ -272,16 +275,22 @@ export async function handle(req,env){
   db.setActor(u.code);
   const serviceResponse=await customerServices({req,env,db,u,url,body,json,fail,cleanCode,validUuid,text});
   if(serviceResponse)return serviceResponse;
+  const newSession=async(code,salt)=>{const fresh=randomBytes(32).toString('hex');await db('sb_sessions','POST',{token_hash:digest(fresh),account_code:code,account_salt:salt,expires_at:new Date(Date.now()+28800000).toISOString()});return cookie(fresh)};
+  const accountResponse=await customerAccount({req,db,u,url,body,json,fail,checkPassword,hashPassword:passwordHash,cleanPassword,newSession});
+  if(accountResponse)return accountResponse;
   const admin=()=>{if(u.role!=='admin')fail(403,'هذه العملية للإدارة فقط.')};
   const manager=()=>{if(!['admin','staff','warehouse'].includes(u.role))fail(403,'هذه العملية للإدارة وموظفي الشحن فقط.')};
   const accountant=()=>{if(!['admin','accountant'].includes(u.role))fail(403,'هذه العملية للإدارة والمحاسب فقط.')};
   if(route==='/api/logout'&&method==='POST'){await db('sb_sessions?token_hash=eq.'+digest(token),'DELETE');return json({ok:true},200,{'Set-Cookie':cookie('',0)})}
   if(route==='/api/state'&&method==='GET'){
    const users=u.role==='customer'?[publicUser(u)]:(await allRows(db,'sb_accounts?select=code,name,role,active,phone,whatsapp_opt_in&order=code'+(u.role!=='admin'?'&role=eq.customer':''))).map(publicUser);
+   const me=publicUser(u);
+   if(u.role==='customer')me.profile=await loadProfile(db,u.code);
+   else if(['admin','staff'].includes(u.role)){const profiles=await loadProfiles(db);users.forEach(x=>{if(profiles.has(x.code))x.profile=profiles.get(x.code)})}
    const rows=await allRows(db,'sb_shipments?order=created_at.desc,id'+(u.role==='customer'?'&customer_code=ilike.'+encodeURIComponent(u.code):''));
    const trips=u.role==='customer'?[]:await allRows(db,'sb_trips?order=created_at.desc,trip_code,country,mode');
    const counts=new Map();rows.forEach(s=>{const key=[s.trip,s.country,s.mode].join('|');counts.set(key,(counts.get(key)||0)+1)});
-   return json({user:publicUser(u),users,trips:trips.map(t=>({...publicTrip(t),shipmentCount:counts.get([t.trip_code,t.country,t.mode].join('|'))||0})),shipments:rows.map(s=>({id:s.id,customer:s.customer_code,country:s.country,mode:s.mode,weight:s.weight+' '+s.unit,weightValue:Number(s.weight),unit:s.unit,trip:s.trip,date:s.ship_date||'لم يُحدد',step:Number(s.step),status:states[Number(s.step)]||states[0],hasPhoto:!!s.photo_key,category:s.category||'عام',updatedAt:s.updated_at}))});
+   return json({user:me,users,trips:trips.map(t=>({...publicTrip(t),shipmentCount:counts.get([t.trip_code,t.country,t.mode].join('|'))||0})),shipments:rows.map(s=>({id:s.id,customer:s.customer_code,country:s.country,mode:s.mode,weight:s.weight+' '+s.unit,weightValue:Number(s.weight),unit:s.unit,trip:s.trip,date:s.ship_date||'لم يُحدد',step:Number(s.step),status:states[Number(s.step)]||states[0],hasPhoto:!!s.photo_key,category:s.category||'عام',updatedAt:s.updated_at}))});
   }
   if(route==='/api/users'&&method==='POST'){
    const b=await body(req);
@@ -432,7 +441,7 @@ export async function handle(req,env){
   }
   fail(404,'المسار غير موجود.');
  }
- const allowed=['/','/index.html','/live-client.js','/operations.mjs','/ops-core.mjs','/operations.css','/customer-services.mjs','/customer-services.css','/import-worker.js','/vendor/xlsx.full.min.js','/vendor/SHEETJS-LICENSE.txt','/vendor/zxing-browser.min.js','/vendor/ZXING-LICENSE.txt','/manifest.webmanifest','/sw.js','/offline.html','/offline','/icon-192.svg','/icon-512.svg','/icon-192.png','/icon-512.png','/icon-maskable-512.png','/privacy.html','/delete-account.html','/privacy','/delete-account','/.well-known/assetlinks.json','/salla-logo-final.png'];
+ const allowed=['/','/index.html','/live-client.js','/operations.mjs','/ops-core.mjs','/operations.css','/customer-services.mjs','/customer-services.css','/import-worker.js','/vendor/xlsx.full.min.js','/vendor/SHEETJS-LICENSE.txt','/vendor/zxing-browser.min.js','/vendor/ZXING-LICENSE.txt','/manifest.webmanifest','/sw.js','/offline.html','/offline','/icon-192.svg','/icon-512.svg','/icon-192.png','/icon-512.png','/icon-maskable-512.png','/privacy.html','/delete-account.html','/privacy','/delete-account','/.well-known/assetlinks.json','/salla-logo-final.png','/login-scene.css','/logo-3d.webp','/logo-3d-edge.webp'];
  if(!allowed.includes(route)||!['GET','HEAD'].includes(method))fail(404,'الصفحة غير موجودة.');
  return env.ASSETS.fetch(req);
 }
