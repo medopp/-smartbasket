@@ -432,7 +432,7 @@ export async function handle(req,env){
   }
   fail(404,'المسار غير موجود.');
  }
- const allowed=['/','/index.html','/live-client.js','/operations.mjs','/ops-core.mjs','/operations.css','/customer-services.mjs','/customer-services.css','/import-worker.js','/vendor/xlsx.full.min.js','/vendor/SHEETJS-LICENSE.txt','/vendor/zxing-browser.min.js','/vendor/ZXING-LICENSE.txt','/manifest.webmanifest','/sw.js','/offline.html','/icon-192.svg','/icon-512.svg','/icon-192.png','/icon-512.png','/icon-maskable-512.png','/privacy.html','/delete-account.html','/privacy','/delete-account','/.well-known/assetlinks.json','/salla-logo-final.png'];
+ const allowed=['/','/index.html','/live-client.js','/operations.mjs','/ops-core.mjs','/operations.css','/customer-services.mjs','/customer-services.css','/import-worker.js','/vendor/xlsx.full.min.js','/vendor/SHEETJS-LICENSE.txt','/vendor/zxing-browser.min.js','/vendor/ZXING-LICENSE.txt','/manifest.webmanifest','/sw.js','/offline.html','/offline','/icon-192.svg','/icon-512.svg','/icon-192.png','/icon-512.png','/icon-maskable-512.png','/privacy.html','/delete-account.html','/privacy','/delete-account','/.well-known/assetlinks.json','/salla-logo-final.png'];
  if(!allowed.includes(route)||!['GET','HEAD'].includes(method))fail(404,'الصفحة غير موجودة.');
  return env.ASSETS.fetch(req);
 }
