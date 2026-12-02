@@ -12,6 +12,7 @@ async function api(path,method='GET',data){
 const countryTag=c=>{const f={'الصين':'cn','الإمارات':'ae','السعودية':'sa'}[c];return `<span class="cargo-tag"${f?` data-flag="${f}"`:''}>${esc(c)}</span>`};
 const modeTag=(m,badge)=>{const w={'جوي':'air','بحري':'sea'}[m];return `<span class="${badge?'badge ':''}cargo-tag"${w?` data-way="${w}"`:''}>${esc(m)}</span>`};
 Object.assign(window,{countryTag,modeTag});
+function tripEta(rows){const d=[...new Set(rows.map(s=>s.date).filter(x=>/^[0-9-]{10}$/.test(x||"")))].sort();if(!d.length)d.push("لم يُحدد");return `<p class="trip-eta">الوصول المتوقع: <b>${d.length>1?`من <bdi dir="ltr">${esc(d[0])}</bdi> إلى <bdi dir="ltr">${esc(d.at(-1))}</bdi>`:`<bdi dir="ltr">${esc(d[0])}</bdi>`}</b></p>`}
 function notice(message){$('notice').textContent=message}
 function tab(name){['ship','ware','manage',...(window.SBOps?.tabs||[])].forEach(id=>{if(!$(id))return;$(id).hidden=id!==name;$(id+'-tab').classList.toggle('active',id===name)});window.SBOps?.opened(name)}
 function filterShipments(){if(window.SBOps)return window.SBOps.filter(state);const q=$('search').value.trim().toUpperCase(),country=$('filter-country').value,mode=$('filter-mode').value;return state.shipments.filter(s=>s.id.includes(q)&&(!country||s.country===country)&&(!mode||s.mode===mode))}
@@ -25,7 +26,7 @@ function renderShipments(){
   $('list').innerHTML='';
   groups.forEach(g=>{
    const card=document.createElement('article');
-   card.innerHTML=`<div class="row">${modeTag(g.mode,true)}${countryTag(g.country)}</div><h3>رحلة ${esc(g.trip)}</h3><p class="muted">${g.rows.length} شحنة · اضغط لعرض الشحنات</p><button type="button" class="primary trip-open">عرض شحنات الرحلة</button>`;
+   card.innerHTML=`<div class="row">${modeTag(g.mode,true)}${countryTag(g.country)}</div><h3>رحلة ${esc(g.trip)}</h3>${tripEta(g.rows)}<p class="muted">${g.rows.length} شحنة · اضغط لعرض الشحنات</p><button type="button" class="primary trip-open">عرض شحنات الرحلة</button>`;
    card.querySelector('.trip-open').onclick=()=>openCustomerTrip(g);$('list').appendChild(card);
   });
   if(!groups.length)$('list').innerHTML='<article>لا توجد رحلات أو شحنات تطابق الاختيار.</article>';
