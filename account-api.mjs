@@ -5,7 +5,7 @@ export const publicProfile=p=>({displayName:p?.display_name||'',phone2:p?.phone2
 export const loadProfile=async(db,code)=>publicProfile((await db('sb_customer_profiles?code=eq.'+encodeURIComponent(code)).catch(()=>[]))?.[0]);
 export const loadProfiles=async db=>{const rows=await db('sb_customer_profiles?select=code,display_name,phone2&limit=10000').catch(()=>[]);return new Map((rows||[]).map(r=>[r.code,publicProfile(r)]))};
 
-export async function customerAccount({req,db,u,url,body,json,fail,checkPassword,hashPassword,cleanPassword,newSession}){
+export async function customerAccount({req,db,u,url,body,json,fail,checkPassword,hashPassword,cleanPassword,newSession,firstTime=false}){
  const route=url.pathname;
  if(route!=='/api/me'&&route!=='/api/me/password')return null;
  if(u.role!=='customer')fail(403,'هذه الصفحة للزبائن فقط.');
@@ -23,7 +23,8 @@ export async function customerAccount({req,db,u,url,body,json,fail,checkPassword
  if(route==='/api/me/password'&&req.method==='POST'){
   const b=await body(req);
   if(!await db('rpc/sb_login_attempt','POST',{p_key:'password:'+u.code}))fail(429,'محاولات كثيرة. انتظر دقيقة وأعد المحاولة.');
-  if(typeof b.current!=='string'||b.current.length>128||!checkPassword(b.current,u))fail(400,'كلمة المرور الحالية غير صحيحة.');
+  // At the first login the customer has just typed the starting password.
+  if(!firstTime&&(typeof b.current!=='string'||b.current.length>128||!checkPassword(b.current,u)))fail(400,'كلمة المرور الحالية غير صحيحة.');
   if(typeof b.password!=='string'||b.password.length>128)fail(400,'كلمة المرور من 8 إلى 128 حرفًا.');
   const next=cleanPassword(b.password);
   if(next.length<8)fail(400,'كلمة المرور من 8 إلى 128 حرفًا.');

@@ -25,6 +25,9 @@ const states=['وصلت إلى مخزن المنشأ','غادرت المخزن',
 const publicUser=u=>({code:u.code,name:u.name,role:u.role,active:u.active,phone:u.phone,whatsappOptIn:!!u.whatsapp_opt_in});
 const publicTrip=t=>({code:t.trip_code,country:t.country,mode:t.mode,date:t.arrival_date||'لم يُحدد',step:Number(t.step||0),status:states[Number(t.step||0)]||states[0]});
 const passwordHash=p=>{if(typeof p!=='string'||p.length<8||p.length>128)fail(400,'كلمة المرور من 8 إلى 128 حرفًا.');const salt=randomBytes(16).toString('hex');return {salt,password_hash:scryptSync(p,salt,64).toString('hex')}};
+// Accounts opened with the shared starting password carry this salt mark until the customer picks their own password.
+const firstPasswordHash=p=>{passwordHash(p);const salt='new-'+randomBytes(14).toString('hex');return {salt,password_hash:scryptSync(p,salt,64).toString('hex')}};
+const mustChangePassword=u=>u.role==='customer'&&String(u.salt).startsWith('new-');
 const cookie=(token,seconds=28800)=>`salla_session=${token}; HttpOnly; Secure; SameSite=Strict; Path=/; Max-Age=${seconds}`;
 const json=(value,status=200,headers={})=>new Response(JSON.stringify(value),{status,headers:{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store',...headers}});
 const filter=(table,values)=>table+'?'+Object.entries(values).map(([key,value])=>key+'=eq.'+encodeURIComponent(value)).join('&');
@@ -246,6 +249,20 @@ export async function handle(req,env){
   const rows=await allRows(db,'sb_accounts?select=code,name&role=eq.customer&active=eq.true&order=code');
   return json({readOnly:true,customers:rows.map(row=>({code:trackingCustomerCode(row),name:String(row.name||row.code),accountingCode:cleanCode(row.code)}))});
  }
+ // Accounting opens the tracking account of a new customer. An existing account is never changed.
+ if(route==='/api/integration/customers'&&method==='POST'){
+  const b=await body(req),fields=[b.code,b.name,b.phone,b.password];
+  if(fields.some(x=>typeof x!=='string')||!(await verifyAccountingBridgePayload(req,'customer-create.'+digest(JSON.stringify(fields)))))fail(401,'طلب الربط غير مصادق عليه.');
+  const code=cleanCode(b.code),name=text(b.name),phone=b.phone.trim();
+  if(code==='LN-'||!trackingCodePattern.test(code))fail(400,'كود الزبون غير صالح.');
+  if(!/^[+]?[0-9 ()-]{6,25}$/.test(phone))fail(400,'أدخل رقم هاتف صحيح.');
+  const secret=firstPasswordHash(b.password);
+  const taken=[...await db('sb_accounts?select=code&code=eq.'+encodeURIComponent(code)),...await db('sb_accounts?select=code&role=eq.customer&name=ilike.'+encodeURIComponent(code))];
+  if(taken.length)return json({ok:true,created:false});
+  db.setActor('ACCOUNTING');
+  try{await db('sb_accounts','POST',{code,name,role:'customer',phone,...secret})}catch(e){if(e.status===409)return json({ok:true,created:false});throw e}
+  return json({ok:true,created:true},201);
+ }
  if(route==='/api/bootstrap'&&method==='GET')return json({needsSetup:false,requiresSetupKey:true});
  if(route==='/api/setup')fail(403,'إنشاء الحسابات متاح من الإدارة فقط.');
  if(route==='/api/login'&&method==='POST'){
@@ -273,10 +290,14 @@ export async function handle(req,env){
   const [u]=session?await db('sb_accounts?code=eq.'+encodeURIComponent(session.account_code)):[];
   if(!u?.active||u.salt!==session.account_salt)fail(401,'سجّل الدخول للمتابعة.');
   db.setActor(u.code);
+  if(mustChangePassword(u)){
+   if(route==='/api/state'&&method==='GET')return json({user:{code:u.code,name:u.name,role:u.role,mustChangePassword:true},users:[],trips:[],shipments:[]});
+   if(!['/api/me/password','/api/logout'].includes(route))fail(403,'غيّر كلمة المرور أولًا.');
+  }
   const serviceResponse=await customerServices({req,env,db,u,url,body,json,fail,cleanCode,validUuid,text});
   if(serviceResponse)return serviceResponse;
   const newSession=async(code,salt)=>{const fresh=randomBytes(32).toString('hex');await db('sb_sessions','POST',{token_hash:digest(fresh),account_code:code,account_salt:salt,expires_at:new Date(Date.now()+28800000).toISOString()});return cookie(fresh)};
-  const accountResponse=await customerAccount({req,db,u,url,body,json,fail,checkPassword,hashPassword:passwordHash,cleanPassword,newSession});
+  const accountResponse=await customerAccount({req,db,u,url,body,json,fail,checkPassword,hashPassword:passwordHash,cleanPassword,newSession,firstTime:mustChangePassword(u)});
   if(accountResponse)return accountResponse;
   const admin=()=>{if(u.role!=='admin')fail(403,'هذه العملية للإدارة فقط.')};
   const manager=()=>{if(!['admin','staff','warehouse'].includes(u.role))fail(403,'هذه العملية للإدارة وموظفي الشحن فقط.')};

@@ -1,0 +1,23 @@
+import test from 'node:test';import assert from 'node:assert/strict';import {createHash,scryptSync} from 'node:crypto';import worker from '../_worker.js';
+const env={SUPABASE_URL:'https://database.test',SUPABASE_SERVICE_ROLE_KEY:'TEST-ONLY',ASSETS:{fetch:async()=>new Response('asset')}};
+let writes=[],existing=[],signed=null,status=201;
+globalThis.fetch=async(url,o={})=>{if(o.method==='POST'){writes.push({url:String(url),data:JSON.parse(o.body),headers:o.headers});return Response.json(status===201?[{}]:{},{status})}return Response.json(existing)};
+globalThis.crypto.subtle.verify=async(a,k,s,data)=>signed!==null&&Buffer.from(data).toString().split('.').slice(1).join('.')===signed;
+const good={code:'LN-0500',name:'محمد',phone:'0911111111',password:'test-pass-1'};
+const sign=b=>'customer-create.'+createHash('sha256').update(JSON.stringify([b.code,b.name,b.phone,b.password])).digest('hex');
+const send=(b,sig=sign(b),stamp=Date.now())=>{writes=[];signed=sig;return worker.fetch(new Request('https://app.test/api/integration/customers',{method:'POST',headers:{Origin:'https://app.test','Content-Type':'application/json','X-SmartCart-Timestamp':String(stamp),'X-SmartCart-Signature':'AAAA'},body:JSON.stringify(b)}),env)};
+test('a signed request opens a customer account and nothing else',async()=>{const r=await send({...good,role:'admin'});assert.equal(r.status,201);assert.equal((await r.json()).created,true);
+ const [w]=writes;assert.ok(w.url.endsWith('/sb_accounts'));const {salt,password_hash,...rest}=w.data;assert.deepEqual(rest,{code:'LN-0500',name:'محمد',role:'customer',phone:'0911111111'});assert.match(salt,/^new-[a-f0-9]{28}$/);assert.equal(password_hash,scryptSync('test-pass-1',salt,64).toString('hex'));assert.equal(w.headers['x-sb-actor'],'ACCOUNTING')});
+test('unsigned, changed or old requests are refused',async()=>{for(const r of [await send(good,null),await send(good,sign({...good,code:'LN-0001'})),await send(good,sign(good),Date.now()-900000),await send({...good,phone:5})]){assert.equal(r.status,401);assert.equal(writes.length,0)}});
+test('an existing account is never touched',async()=>{existing=[{code:'LN-0500'}];const r=await send(good);assert.equal(r.status,200);assert.equal((await r.json()).created,false);assert.equal(writes.length,0);existing=[];
+ status=409;const again=await send(good);assert.equal((await again.json()).created,false);status=201});
+test('bad data is refused',async()=>{for(const b of [{...good,code:'ADMIN'},{...good,code:'LN-'},{...good,phone:'abc'},{...good,name:''},{...good,password:'123'}]){assert.equal((await send(b)).status,400);assert.equal(writes.length,0)}});
+const first={code:'LN-0500',name:'محمد',role:'customer',active:true,phone:'0911111111',salt:'new-x',password_hash:scryptSync('test-pass-1','new-x',64).toString('hex')};
+const run=async(path,method='GET',data,user=first)=>{writes=[];const all=[];globalThis.fetch=async(url,o={})=>{const p=new URL(url).pathname,m=o.method||'GET';if(m!=='GET')all.push({p,m,data:o.body&&JSON.parse(o.body)});return Response.json(p.endsWith('/sb_sessions')&&m==='GET'?[{account_code:user.code,account_salt:user.salt}]:p.endsWith('/sb_accounts')?[user]:p.endsWith('sb_login_attempt')?true:[])};
+ const r=await worker.fetch(new Request('https://app.test'+path,{method,headers:{Cookie:'salla_session='+'a'.repeat(64),Origin:'https://app.test','Content-Type':'application/json'},body:data&&JSON.stringify(data)}),env);return {r,all}};
+test('first login shows nothing until the password is changed',async()=>{const body=await (await run('/api/state')).r.json();assert.equal(body.user.mustChangePassword,true);assert.deepEqual(body.shipments,[]);assert.equal(body.user.phone,undefined);
+ for(const [p,m,d] of [['/api/me','PATCH',{displayName:'a',phone2:''}],['/api/delivery-requests','GET'],['/api/shipments/AB12/photo','GET'],['/api/notifications','GET']]){const {r,all}=await run(p,m,d);assert.equal(r.status,403,p);assert.equal(all.length,0)}});
+test('the starting password cannot be kept, and a new one clears the mark',async()=>{
+ assert.equal((await run('/api/me/password','POST',{password:'test-pass-1'})).r.status,400);assert.equal((await run('/api/me/password','POST',{password:'short'})).r.status,400);
+ const {r,all}=await run('/api/me/password','POST',{password:'my-own-pass'});assert.equal(r.status,200);assert.match(all.find(x=>x.p.endsWith('/sb_accounts')).data.salt,/^[a-f0-9]{32}$/)});
+test('other customers are not affected',async()=>{const old={...first,salt:'salt'};assert.equal((await (await run('/api/state','GET',undefined,old)).r.json()).user.mustChangePassword,undefined);assert.equal((await run('/api/me/password','POST',{password:'my-own-pass'},old)).r.status,400)});
