@@ -1,4 +1,4 @@
-import {Buffer} from 'node:buffer';
+import {photoList,photoSlot,decodePhoto,MAX_PHOTOS} from './photos.mjs';
 
 // Called only AFTER session verification and db.setActor in the Worker.
 export async function customerServices({req,env,db,u,url,body,json,fail,cleanCode,validUuid,text}) {
@@ -12,7 +12,7 @@ export async function customerServices({req,env,db,u,url,body,json,fail,cleanCod
  const realTracking=v=>{const id=cleanCode(v);if(id==='LN-')fail(400,'أدخل رقم التتبع الحقيقي، وليس كودًا ناقصًا.');return id};
  // PostgREST may serialize a composite RPC result as a one-row array.
  const one=value=>{const r=Array.isArray(value)?value[0]:value;if(!r||typeof r!=='object')fail(503,'تعذّر تأكيد نتيجة الحفظ؛ حدّث القائمة قبل المحاولة.');return r};
- const unknownPublic=value=>{const {photo_key,photo_bytes,...rest}=one(value);return {...rest,hasPhoto:!!photo_key}};
+ const unknownPublic=value=>{const row=one(value),n=photoList(row).length;const {photo_key,photo_bytes,photos,...rest}=row;return {...rest,hasPhoto:n>0,photoCount:n}};
  // Stable bounded pagination; client cannot supply arbitrary PostgREST filters.
  const page=(table,statuses)=>{
   const status=url.searchParams.get('status')||'',offset=Number(url.searchParams.get('offset')||0);
@@ -30,7 +30,7 @@ export async function customerServices({req,env,db,u,url,body,json,fail,cleanCod
    return json(unknownPublic(row),201);
   }
  }
- const unknown=route.match(/^\/api\/unknown-shipments\/([0-9a-f-]+)\/(photo|link)$/i);
+ const unknown=route.match(/^\/api\/unknown-shipments\/([0-9a-f-]+)\/(photo(?:\/[0-9]+)?|link)$/i);
  if(unknown){
   internal();const id=uuid(unknown[1]);
   if(unknown[2]==='link'&&method==='POST'){
@@ -38,29 +38,28 @@ export async function customerServices({req,env,db,u,url,body,json,fail,cleanCod
    if(b.confirmed!==true||confirmation.length<5||!Number.isFinite(weight)||weight<=0||weight>100000||!['كجم','متر مكعب'].includes(b.unit)||!['الصين','الإمارات','السعودية'].includes(b.country)||!['جوي','بحري'].includes(b.mode)||!Number.isInteger(b.step)||b.step<0||b.step>3)fail(400,'راجع بيانات الشحنة وأكد ملكية الزبون.');
    return json(await db('rpc/sb_unknown_link','POST',{p_id:id,p_expected:expected(b.updatedAt),p_data:{tracking:realTracking(b.tracking),customer:cleanCode(b.customer),trip:cleanCode(b.trip),country:b.country,mode:b.mode,weight,unit:b.unit,step:b.step,confirmed:true,confirmation}}));
   }
-  if(unknown[2]==='photo'){
+  if(unknown[2].startsWith('photo')){
+   const slot=photoSlot('/'+unknown[2]);if(!slot)fail(404,'لا توجد صورة.');
    const [row]=await db('sb_unknown_shipments?id=eq.'+id);
    if(!row)fail(404,'الشحنة غير موجودة.');
    if(method==='GET'){
-    if(!row.photo_key||!env.SHIPMENT_PHOTOS)fail(404,'لا توجد صورة.');
-    const object=await env.SHIPMENT_PHOTOS.get(row.photo_key);if(!object)fail(404,'لا توجد صورة.');
+    const photo=photoList(row)[slot-1];
+    if(!photo||!env.SHIPMENT_PHOTOS)fail(404,'لا توجد صورة.');
+    const object=await env.SHIPMENT_PHOTOS.get(photo.key);if(!object)fail(404,'لا توجد صورة.');
     return new Response(object.body,{headers:{'Content-Type':object.httpMetadata?.contentType||'application/octet-stream','Cache-Control':'no-store'}});
    }
    if(method==='POST'){
     if(row.status!=='unresolved')fail(409,'تم ربط الشحنة؛ تُدار صورتها من الشحنات العادية.');
     if(!env.SHIPMENT_PHOTOS)fail(503,'تخزين الصور غير متاح الآن.');
-    const b=await body(req),stamp=expected(b.updatedAt),m=typeof b.photo==='string'&&b.photo.match(/^data:(image\/(?:png|jpeg|webp));base64,([A-Za-z0-9+/=]+)$/);
+    const b=await body(req),stamp=expected(b.updatedAt);
     if(stamp!==row.updated_at)fail(409,'تغيرت الشحنة؛ حدّث القائمة قبل رفع الصورة.');
-    if(!m)fail(400,'اختر صورة JPG أو PNG أو WebP.');
-    const bytes=Buffer.from(m[2],'base64');
-    if(bytes.length<12||bytes.length>5242880)fail(400,'الصورة غير صالحة أو أكبر من 5 ميجابايت.');
-    const valid=m[1]==='image/png'?bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10])):m[1]==='image/jpeg'?bytes[0]===255&&bytes[1]===216&&bytes[2]===255:bytes.toString('ascii',0,4)==='RIFF'&&bytes.toString('ascii',8,12)==='WEBP';
-    if(!valid)fail(400,'محتوى الصورة لا يطابق نوعها.');
+    const count=photoList(row).length;if(slot>count+1)fail(400,count>=MAX_PHOTOS?'الحد الأقصى '+MAX_PHOTOS+' صور للشحنة.':'رقم الصورة غير صالح.');
+    const img=decodePhoto(b.photo);if(img.error)fail(400,img.error);const bytes=img.bytes;
     const key='unknown/'+id+'/'+crypto.randomUUID();
     if(!await db('rpc/sb_reserve_photo','POST',{p_key:key,p_bytes:bytes.length}))fail(409,'وصل التخزين إلى الحد المتاح.');
-    await env.SHIPMENT_PHOTOS.put(key,bytes,{httpMetadata:{contentType:m[1]}});
+    await env.SHIPMENT_PHOTOS.put(key,bytes,{httpMetadata:{contentType:img.type}});
     // Never delete an object on an uncertain DB response: it may already be referenced.
-    return json(unknownPublic(await db('rpc/sb_unknown_photo','POST',{p_id:id,p_key:key,p_bytes:bytes.length,p_expected:stamp})));
+    return json(unknownPublic(await db('rpc/sb_unknown_photo_slot','POST',{p_id:id,p_slot:slot,p_key:key,p_bytes:bytes.length,p_expected:stamp})));
    }
   }
  }
