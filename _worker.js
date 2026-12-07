@@ -311,7 +311,7 @@ export async function handle(req,env){
    const rows=await allRows(db,'sb_shipments?order=created_at.desc,id'+(u.role==='customer'?'&customer_code=ilike.'+encodeURIComponent(u.code):''));
    const trips=u.role==='customer'?[]:await allRows(db,'sb_trips?order=created_at.desc,trip_code,country,mode');
    const counts=new Map();rows.forEach(s=>{const key=[s.trip,s.country,s.mode].join('|');counts.set(key,(counts.get(key)||0)+1)});
-   return json({user:me,users,trips:trips.map(t=>({...publicTrip(t),shipmentCount:counts.get([t.trip_code,t.country,t.mode].join('|'))||0})),shipments:rows.map(s=>({id:s.id,customer:s.customer_code,country:s.country,mode:s.mode,weight:s.weight+' '+s.unit,weightValue:Number(s.weight),unit:s.unit,trip:s.trip,date:s.ship_date||'لم يُحدد',step:Number(s.step),status:states[Number(s.step)]||states[0],hasPhoto:!!s.photo_key,category:s.category||'عام',updatedAt:s.updated_at}))});
+   return json({user:me,users,trips:trips.map(t=>({...publicTrip(t),shipmentCount:counts.get([t.trip_code,t.country,t.mode].join('|'))||0})),shipments:rows.map(s=>({id:s.id,customer:s.customer_code,country:s.country,mode:s.mode,weight:s.weight+' '+s.unit,weightValue:Number(s.weight),unit:s.unit,trip:s.trip,date:s.ship_date||'لم يُحدد',step:Number(s.step),status:states[Number(s.step)]||states[0],hasPhoto:!!s.photo_key,hasPhoto2:!!s.photo2_key,category:s.category||'عام',updatedAt:s.updated_at}))});
   }
   if(route==='/api/users'&&method==='POST'){
    const b=await body(req);
@@ -430,12 +430,12 @@ export async function handle(req,env){
   if(route==='/api/whatsapp/status'&&method==='GET'){
    admin();return json({enabled:env.WHATSAPP_ENABLED==='true',configured:!!(env.WHATSAPP_TOKEN&&env.WHATSAPP_PHONE_NUMBER_ID&&env.WHATSAPP_TEMPLATE&&env.WHATSAPP_GRAPH_VERSION),sender:'+218920591247',template:env.WHATSAPP_TEMPLATE||null});
   }
-  const match=route.match(/^\/api\/shipments\/([A-Za-z0-9-]+)(\/photo)?$/);
+  const match=route.match(/^\/api\/shipments\/([A-Za-z0-9-]+)(\/photo2?)?$/);
   if(match){
    const oldId=cleanCode(decodeURIComponent(match[1])),[s]=await db('sb_shipments?id=eq.'+encodeURIComponent(oldId));
    if(!s||(u.role==='customer'&&s.customer_code!==u.code))fail(404,'الشحنة غير موجودة.');
    if(match[2]&&method==='GET'){
-    if(!s.photo_key)fail(404,'لا توجد صورة.');const object=await env.SHIPMENT_PHOTOS.get(s.photo_key);if(!object)fail(404,'لا توجد صورة.');
+    const photoKey=match[2]==='/photo2'?s.photo2_key:s.photo_key;if(!photoKey)fail(404,'لا توجد صورة.');const object=await env.SHIPMENT_PHOTOS.get(photoKey);if(!object)fail(404,'لا توجد صورة.');
     return new Response(object.body,{headers:{'Content-Type':object.httpMetadata?.contentType||'application/octet-stream','Cache-Control':'no-store'}});
    }
    manager();
@@ -456,7 +456,7 @@ export async function handle(req,env){
     const key='shipments/'+s.id+'/'+randomBytes(24).toString('hex');
     if(!await db('rpc/sb_reserve_photo','POST',{p_key:key,p_bytes:bytes.length}))fail(409,'وصل التخزين إلى الحد المتاح. تواصل مع الإدارة.');
     await env.SHIPMENT_PHOTOS.put(key,bytes,{httpMetadata:{contentType:m[1]}});
-    await db('sb_shipments?id=eq.'+encodeURIComponent(s.id),'PATCH',{photo_key:key,photo_bytes:bytes.length});
+    await db('sb_shipments?id=eq.'+encodeURIComponent(s.id),'PATCH',match[2]==='/photo2'?{photo2_key:key,photo2_bytes:bytes.length}:{photo_key:key,photo_bytes:bytes.length});
     return json({ok:true});
    }
   }

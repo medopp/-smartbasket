@@ -54,3 +54,5 @@ test('login accepts Arabic digits, a trailing space and a bare customer number',
   assert.ok(posts.some(p=>p.action==='LOGIN_RESCUED'&&p.after_data.variant==='cleaned'));
  }finally{globalThis.fetch=base}
 });
+test('second photo: customer cannot view another shipment second photo; missing second photo is 404',async()=>{assert.equal((await run(req('/api/shipments/TRACK-1/photo2'),'customer')).status,404);assert.equal((await run(req('/api/shipments/TRACK-1/photo2'))).status,404)});
+test('second photo upload is for managers only and writes photo2 columns, not the first photo',async()=>{assert.equal((await run(req('/api/shipments/TRACK-1/photo2','POST',{photo:'x'}),'customer')).status,404);const png=Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),Buffer.alloc(8)]);const put=[];const e2={...env,SHIPMENT_PHOTOS:{put:async k=>put.push(k)}};role='admin';calls=[];const r=await worker.fetch(req('/api/shipments/TRACK-1/photo2','POST',{photo:'data:image/png;base64,'+png.toString('base64')}),e2);assert.equal(r.status,200);const patch=calls.find(c=>c.method==='PATCH');assert.ok(patch.body.photo2_key&&!('photo_key' in patch.body));assert.equal(put.length,1)});
