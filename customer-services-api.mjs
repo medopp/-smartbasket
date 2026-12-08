@@ -22,7 +22,11 @@ export async function customerServices({req,env,db,u,url,body,json,fail,cleanCod
  const result=rows=>({rows:rows.slice(0,50),hasMore:rows.length>50});
  if(route==='/api/unknown-shipments'){
   internal();
-  if(method==='GET'){const rows=await db(page('sb_unknown_shipments',['unresolved','linked']));return json({...result(rows),rows:rows.slice(0,50).map(unknownPublic)})}
+  if(method==='GET'){
+   // Search by tracking number: letters, digits and dashes only, so the value cannot add PostgREST filters.
+   const q=String(url.searchParams.get('q')||'').trim().toUpperCase().replace(/\s+/g,'');
+   if(q&&!/^[A-Z0-9-]{1,40}$/.test(q))fail(400,'رقم التتبع للبحث فيه حروف وأرقام وشرطة فقط.');
+   const rows=await db(page('sb_unknown_shipments',['unresolved','linked'])+(q?'&tracking=ilike.*'+q+'*':''));return json({...result(rows),rows:rows.slice(0,50).map(unknownPublic)})}
   if(method==='POST'){
    const b=await body(req),description=text(b.description,600);
    if(description.length<3||typeof b.receivedOn!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(b.receivedOn)||Number.isNaN(Date.parse(b.receivedOn))||new Date(b.receivedOn).toISOString().slice(0,10)!==b.receivedOn)fail(400,'أدخل وصفًا وتاريخ استلام صحيحين.');
