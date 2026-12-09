@@ -1,5 +1,10 @@
 let app,actor='',sequence={unknown:0,delivery:0};
-const pages={unknown:{offset:0,status:'unresolved',q:'',typing:false},delivery:{offset:0,status:''}};
+const pages={unknown:{offset:0,status:'unresolved',q:'',typing:false,trip:''},delivery:{offset:0,status:''}};
+// Owner 2026-12-09: the unknown list is split by trip; one trip's shipments at a time, not all together.
+// Tab keys: 'code|mode' for a trip, 'none' for rows without a trip, 'all' for everything.
+const tripKey=g=>g.trip?g.trip+'|'+g.mode:'none';
+const tripLabel=g=>g.trip?`رحلة ${g.trip}${g.mode?' · '+g.mode:''}${g.country?' · '+g.country:''}`:'بدون رحلة';
+const tripOrder=(a,b)=>!a.trip-!b.trip||(a.mode===b.mode?0:a.mode==='جوي'?-1:b.mode==='جوي'?1:0)||(parseInt(b.trip)||0)-(parseInt(a.trip)||0)||String(b.trip).localeCompare(String(a.trip));
 const $=id=>document.getElementById(id),state=()=>app.getState(),e=v=>app.esc(v??'');
 const statuses={pending:'طلب جديد',accepted:'قيد التنسيق',closed:'مغلق',cancelled:'ملغي'};
 const date=v=>new Date(v).toLocaleString('ar-LY');
@@ -8,21 +13,33 @@ export function init(context){app=context;const css=document.createElement('link
 export function allowed(name,role){return name==='unknown'?['admin','staff','warehouse'].includes(role):name==='delivery'?['admin','staff','warehouse','customer'].includes(role):null}
 export function sync(){
  const code=state()?.user.code||'';
- if(actor!==code){actor=code;for(const id of ['unknown','delivery']){$(id).replaceChildren();sequence[id]++;pages[id].offset=0}pages.unknown.q='';pages.delivery.status=state()?.user.role==='customer'?'':'pending'}
+ if(actor!==code){actor=code;for(const id of ['unknown','delivery']){$(id).replaceChildren();sequence[id]++;pages[id].offset=0}pages.unknown.q='';pages.unknown.trip='';pages.delivery.status=state()?.user.role==='customer'?'':'pending'}
  for(const id of ['unknown','delivery'])if(!$(id).hidden)opened(id);
 }
 export function opened(id){if(['unknown','delivery'].includes(id)&&allowed(id,state()?.user.role))load(id)}
 async function load(id){
  const root=$(id),ticket=++sequence[id],code=state().user.code,customer=state().user.role==='customer',p=pages[id];
  const title=id==='unknown'?'الشحنات مجهولة المالك':'طلبات التوصيل';
- root.innerHTML=`<div class="ops-heading"><div><h2>${title}</h2><p class="muted">${id==='unknown'?'قائمة داخلية؛ لا تظهر للزبائن قبل التحقق من الملكية والربط.':customer?'اطلب توصيل شحناتك للبيت وتابع رد الشركة هنا.':'طلبات الزبائن للتوصيل إلى البيت، في قائمة مستقلة.'}</p></div><div class="ops-actions">${id==='unknown'||customer?`<button class="primary" data-new>${id==='unknown'?'تسجيل شحنة مجهولة':'طلب توصيل للبيت'}</button>`:''}<button data-refresh>تحديث</button></div></div><div class="service-toolbar"><label>الحالة <select data-filter>${option('','كل الحالات')}${id==='unknown'?option('unresolved','بانتظار معرفة المالك')+option('linked','تم الربط'):Object.entries(statuses).map(([k,v])=>option(k,v)).join('')}</select></label>${id==='unknown'?'<label>بحث برقم التتبع <input type="search" data-search dir="ltr" maxlength="40" autocomplete="off" placeholder="مثال: 773455619510190"></label>':''}<span data-page></span></div><div data-results role="status">جاري التحميل…</div><div class="ops-actions" data-pages></div>`;
+ root.innerHTML=`<div class="ops-heading"><div><h2>${title}</h2><p class="muted">${id==='unknown'?'قائمة داخلية؛ لا تظهر للزبائن قبل التحقق من الملكية والربط.':customer?'اطلب توصيل شحناتك للبيت وتابع رد الشركة هنا.':'طلبات الزبائن للتوصيل إلى البيت، في قائمة مستقلة.'}</p></div><div class="ops-actions">${id==='unknown'||customer?`<button class="primary" data-new>${id==='unknown'?'تسجيل شحنة مجهولة':'طلب توصيل للبيت'}</button>`:''}<button data-refresh>تحديث</button></div></div><div class="service-toolbar"><label>الحالة <select data-filter>${option('','كل الحالات')}${id==='unknown'?option('unresolved','بانتظار معرفة المالك')+option('linked','تم الربط'):Object.entries(statuses).map(([k,v])=>option(k,v)).join('')}</select></label>${id==='unknown'?'<label>بحث برقم التتبع <input type="search" data-search dir="ltr" maxlength="40" autocomplete="off" placeholder="مثال: 773455619510190"></label>':''}<span data-page></span></div>${id==='unknown'?'<div class="service-trips" data-trips></div>':''}<div data-results role="status">جاري التحميل…</div><div class="ops-actions" data-pages></div>`;
  root.querySelector('[data-refresh]').onclick=()=>load(id);
  const select=root.querySelector('[data-filter]');select.value=p.status;select.onchange=()=>{p.status=select.value;p.offset=0;load(id)};
  if(root.querySelector('[data-new]'))root.querySelector('[data-new]').onclick=id==='unknown'?newUnknown:()=>requestDelivery();
  const search=root.querySelector('[data-search]');
  if(search){search.value=p.q;if(p.typing){search.focus();search.setSelectionRange(p.q.length,p.q.length)}let timer;search.oninput=()=>{clearTimeout(timer);timer=setTimeout(()=>{p.q=search.value.trim();p.offset=0;p.typing=document.activeElement===search;load(id)},400)}}
  try{
-  const data=await app.api(`/${id==='unknown'?'unknown-shipments':'delivery-requests'}?offset=${p.offset}&status=${encodeURIComponent(p.status)}${id==='unknown'&&p.q?'&q='+encodeURIComponent(p.q):''}`);
+  let tripQuery='';
+  if(id==='unknown'){
+   const t=await app.api(`/unknown-shipments/trips?status=${encodeURIComponent(p.status)}`);
+   if(sequence[id]!==ticket||state()?.user.code!==code)return;
+   const groups=t.groups.sort(tripOrder);
+   if(p.trip!=='all'&&!groups.some(g=>tripKey(g)===p.trip))p.trip=groups.length?tripKey(groups[0]):'all';
+   const box=root.querySelector('[data-trips]');
+   box.innerHTML=[...groups.map(g=>[tripKey(g),tripLabel(g),g.count]),['all','الكل',t.total]].map(([k,label,n])=>`<button type="button" data-trip="${e(k)}" class="${k===p.trip&&!p.q?'primary':''}" aria-pressed="${k===p.trip&&!p.q}">${e(label)} <span class="service-count">${n}</span></button>`).join('')+(p.q?'<span class="muted">البحث يشمل كل الرحلات.</span>':'');
+   box.querySelectorAll('[data-trip]').forEach(b=>b.onclick=()=>{p.trip=b.dataset.trip;p.offset=0;p.q='';p.typing=false;load(id)});
+   const g=groups.find(x=>tripKey(x)===p.trip);
+   if(!p.q&&p.trip!=='all')tripQuery=g?.trip?'&trip='+encodeURIComponent(g.trip)+(g.mode?'&mode='+encodeURIComponent(g.mode):''):'&trip=none';
+  }
+  const data=await app.api(`/${id==='unknown'?'unknown-shipments':'delivery-requests'}?offset=${p.offset}&status=${encodeURIComponent(p.status)}${id==='unknown'&&p.q?'&q='+encodeURIComponent(p.q):''}${tripQuery}`);
   if(sequence[id]!==ticket||state()?.user.code!==code)return;
   root.querySelector('[data-results]').removeAttribute('role');
   root.querySelector('[data-results]').innerHTML=data.rows.length?data.rows.map(id==='unknown'?unknownCard:r=>deliveryCard(r,customer)).join(''):`<article class="service-empty"><h3>${id==='unknown'&&p.q?'ما فيش شحنة مجهولة برقم تتبع فيه '+e(p.q):id==='unknown'?'لا توجد شحنات في هذه القائمة':'لا توجد طلبات في هذه القائمة'}</h3><p>${id==='unknown'?'سجّل الشحنة كما وصلت، حتى لو ما عندهاش رقم تتبع واضح.':customer?'اختَر شحناتك وأضف رقم الهاتف ومكان التوصيل.':'تظهر الطلبات هنا بمجرد أن يرسلها الزبون من حسابه.'}</p></article>`;

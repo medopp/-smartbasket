@@ -20,13 +20,26 @@ export async function customerServices({req,env,db,u,url,body,json,fail,cleanCod
   return table+'?order=created_at.desc,id&limit=51&offset='+offset+(status?'&status=eq.'+status:'');
  };
  const result=rows=>({rows:rows.slice(0,50),hasMore:rows.length>50});
+ if(route==='/api/unknown-shipments/trips'){
+  // The trips that have unknown-owner shipments, with how many each, for the trip tabs of the list.
+  internal();if(method!=='GET')fail(405,'العملية غير مدعومة.');
+  const status=url.searchParams.get('status')||'';if(status&&!['unresolved','linked'].includes(status))fail(400,'فلتر القائمة غير صالح.');
+  const rows=await db('sb_unknown_shipments?select=intake_data&limit=20000'+(status?'&status=eq.'+status:''));
+  const groups=new Map();for(const r of rows){const d=r.intake_data||{},trip=d.trip?String(d.trip):'',key=trip?trip+'|'+(d.mode||''):'';if(!groups.has(key))groups.set(key,{trip,mode:trip?String(d.mode||''):'',country:trip?String(d.country||''):'',count:0});groups.get(key).count++}
+  return json({total:rows.length,groups:[...groups.values()]});
+ }
  if(route==='/api/unknown-shipments'){
   internal();
   if(method==='GET'){
    // Search by tracking number: letters, digits and dashes only, so the value cannot add PostgREST filters.
    const q=String(url.searchParams.get('q')||'').trim().toUpperCase().replace(/\s+/g,'');
    if(q&&!/^[A-Z0-9-]{1,40}$/.test(q))fail(400,'رقم التتبع للبحث فيه حروف وأرقام وشرطة فقط.');
-   const rows=await db(page('sb_unknown_shipments',['unresolved','linked'])+(q?'&tracking=ilike.*'+q+'*':''));return json({...result(rows),rows:rows.slice(0,50).map(unknownPublic)})}
+   // Trip filter (owner 2026-12-09: the list is split by trip). trip=none means rows registered without a trip.
+   // A search looks in every trip, so the trip filter is ignored while searching.
+   const trip=String(url.searchParams.get('trip')||''),mode=String(url.searchParams.get('mode')||'');
+   if(trip&&trip!=='none'&&!/^[A-Za-z0-9-]{1,20}$/.test(trip)||mode&&!['جوي','بحري'].includes(mode))fail(400,'فلتر الرحلة غير صالح.');
+   const byTrip=q||!trip?'':trip==='none'?'&intake_data->>trip=is.null':'&intake_data->>trip=eq.'+trip+(mode?'&intake_data->>mode=eq.'+encodeURIComponent(mode):'');
+   const rows=await db(page('sb_unknown_shipments',['unresolved','linked'])+(q?'&tracking=ilike.*'+q+'*':'')+byTrip);return json({...result(rows),rows:rows.slice(0,50).map(unknownPublic)})}
   if(method==='POST'){
    const b=await body(req),description=text(b.description,600);
    if(description.length<3||typeof b.receivedOn!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(b.receivedOn)||Number.isNaN(Date.parse(b.receivedOn))||new Date(b.receivedOn).toISOString().slice(0,10)!==b.receivedOn)fail(400,'أدخل وصفًا وتاريخ استلام صحيحين.');
