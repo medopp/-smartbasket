@@ -1,4 +1,6 @@
 const $=id=>document.getElementById(id),esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// Shows the real and volumetric weight side by side when the shipment is charged by volume.
+const wt=s=>s.actualWeight!=null&&s.unit==='كجم'?esc('الوزن الفعلي '+s.actualWeight+' كجم · الوزن الحجمي '+s.weightValue+' كجم'):esc(s.weight);
 const states=['وصلت إلى مخزن المنشأ','غادرت المخزن','وصلت إلى ليبيا','جاهزة للاستلام','تم التسليم'];
 let state=null,setup=false;
 
@@ -43,7 +45,7 @@ function renderShipments(){
  $('list').innerHTML='';
  rows.forEach(s=>{
   const card=document.createElement('article');
-  card.innerHTML=`<div class="row"><span>${countryTag(s.country)} ← ليبيا · ${modeTag(s.mode)}</span><span class="badge">${esc(s.status)}</span></div><h3 dir="ltr" class="tracking-title">${esc(s.id)}</h3><p class="muted">الزبون: ${esc(s.customer)} · ${esc(s.weight)} · التصنيف: ${esc(s.category||'عام')}</p>${photo(s)}<div class="progress"><span style="width:${s.step*25}%"></span></div><p>الرحلة: <b dir="ltr">${esc(s.trip)}</b> · الوصول المتوقع: ${esc(s.date)}</p><p><label>الحالة<select class="status">${states.map((x,i)=>`<option value="${i}" ${s.step===i?'selected':''}>${x}</option>`).join('')}</select></label></p><div class="shipment-actions"><button type="button" class="primary detail-button">تفاصيل الشحنة</button><button type="button" class="edit-button">تعديل</button><button type="button" class="danger delete-button">حذف الشحنة</button></div><div class="photo-uploads">${photoCount(s)<MAX_PHOTOS?`<label class="photo-upload">إضافة صور (${photoCount(s)}/${MAX_PHOTOS})<input class="photo-input" type="file" multiple accept="image/jpeg,image/png,image/webp" aria-label="إضافة صور للشحنة"></label>`:`<span class="photo-upload photo-full">${MAX_PHOTOS}/${MAX_PHOTOS} صور</span>`}${photoCount(s)?'<button type="button" class="photo-manage">تغيير أو حذف صورة</button>':''}</div>`;
+  card.innerHTML=`<div class="row"><span>${countryTag(s.country)} ← ليبيا · ${modeTag(s.mode)}</span><span class="badge">${esc(s.status)}</span></div><h3 dir="ltr" class="tracking-title">${esc(s.id)}</h3><p class="muted">الزبون: ${esc(s.customer)} · ${wt(s)} · التصنيف: ${esc(s.category||'عام')}</p>${photo(s)}<div class="progress"><span style="width:${s.step*25}%"></span></div><p>الرحلة: <b dir="ltr">${esc(s.trip)}</b> · الوصول المتوقع: ${esc(s.date)}</p><p><label>الحالة<select class="status">${states.map((x,i)=>`<option value="${i}" ${s.step===i?'selected':''}>${x}</option>`).join('')}</select></label></p><div class="shipment-actions"><button type="button" class="primary detail-button">تفاصيل الشحنة</button><button type="button" class="edit-button">تعديل</button><button type="button" class="danger delete-button">حذف الشحنة</button></div><div class="photo-uploads">${photoCount(s)<MAX_PHOTOS?`<label class="photo-upload">إضافة صور (${photoCount(s)}/${MAX_PHOTOS})<input class="photo-input" type="file" multiple accept="image/jpeg,image/png,image/webp" aria-label="إضافة صور للشحنة"></label>`:`<span class="photo-upload photo-full">${MAX_PHOTOS}/${MAX_PHOTOS} صور</span>`}${photoCount(s)?'<button type="button" class="photo-manage">تغيير أو حذف صورة</button>':''}</div>`;
   card.querySelector('.detail-button').onclick=()=>details(s);
   card.querySelector('.edit-button').onclick=()=>openEditShipment(s);
   card.querySelector('.delete-button').onclick=()=>deleteShipment(s,card.querySelector('.delete-button'));
@@ -56,14 +58,14 @@ function renderShipments(){
 
 function openCustomerTrip(group){
  const d=$('detail');
- d.innerHTML=`<div class="row"><h2>رحلة ${esc(group.trip)}</h2><button type="button" id="close-detail">إغلاق</button></div><p class="muted">${countryTag(group.country)} · ${modeTag(group.mode)} · ${group.rows.length} شحنة</p>${group.rows.map(s=>`<article class="shipment-summary"><div class="row"><h3 dir="ltr">${esc(s.id)}</h3><span class="badge">${esc(s.status)}</span></div><p>${esc(s.weight)} · التصنيف: ${esc(s.category||'عام')} · الوصول المتوقع: ${esc(s.date)}</p>${photo(s)}<div class="progress"><span style="width:${s.step*25}%"></span></div></article>`).join('')}`;
+ d.innerHTML=`<div class="row"><h2>رحلة ${esc(group.trip)}</h2><button type="button" id="close-detail">إغلاق</button></div><p class="muted">${countryTag(group.country)} · ${modeTag(group.mode)} · ${group.rows.length} شحنة</p>${group.rows.map(s=>`<article class="shipment-summary"><div class="row"><h3 dir="ltr">${esc(s.id)}</h3><span class="badge">${esc(s.status)}</span></div><p>${wt(s)} · التصنيف: ${esc(s.category||'عام')} · الوصول المتوقع: ${esc(s.date)}</p>${photo(s)}<div class="progress"><span style="width:${s.step*25}%"></span></div></article>`).join('')}`;
  if(window.SBOps?.requestDelivery&&group.rows.some(s=>s.step!==4)){const b=document.createElement('button');b.type='button';b.className='primary';b.textContent='طلب توصيل شحنات الرحلة للبيت';b.onclick=()=>window.SBOps.requestDelivery(group.rows.filter(s=>s.step!==4).map(s=>s.id));d.querySelector('.muted').after(b)}
  d.querySelector('#close-detail').onclick=()=>d.close();d.showModal();
 }
 
 function details(s){
  const d=$('detail');
- d.innerHTML=`<div class="row"><h2 dir="ltr">${esc(s.id)}</h2><button type="button" id="close-detail">إغلاق</button></div>${photo(s)}<p>${esc(s.weight)} · ${modeTag(s.mode)} · ${countryTag(s.country)}</p><p>التصنيف: ${esc(s.category||'عام')}</p><p>الرحلة: ${esc(s.trip)} · الوصول المتوقع: ${esc(s.date)}</p><ol>${states.map((x,i)=>`<li>${i<=s.step?'✓ ':''}${x}</li>`).join('')}</ol>`;
+ d.innerHTML=`<div class="row"><h2 dir="ltr">${esc(s.id)}</h2><button type="button" id="close-detail">إغلاق</button></div>${photo(s)}<p>${wt(s)} · ${modeTag(s.mode)} · ${countryTag(s.country)}</p><p>التصنيف: ${esc(s.category||'عام')}</p><p>الرحلة: ${esc(s.trip)} · الوصول المتوقع: ${esc(s.date)}</p><ol>${states.map((x,i)=>`<li>${i<=s.step?'✓ ':''}${x}</li>`).join('')}</ol>`;
  d.querySelector('#close-detail').onclick=()=>d.close();d.showModal();
 }
 

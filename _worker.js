@@ -140,7 +140,9 @@ function shipmentValues(db,b,old){
    if(Number(tripRow.step)>0&&(!old||old.trip!==trip||old.country!==country||old.mode!==mode))fail(400,'لا يمكن إضافة شحنة إلى رحلة غادرت المخزن.');
    shipDate=tripRow.arrival_date||null;
   }
-  return {id,customer_code:customer,country,mode,weight,unit,trip,category:b.category===undefined?(old?.category||'عام'):text(b.category,80),ship_date:shipDate,...(step===undefined?{}:{step})};
+  // Real scale weight when the shipment is charged by volume; weight then holds the volumetric weight. Sent only when set, so older clients never touch it.
+  let actual;if(b.actualWeight!==undefined){if(b.actualWeight===null||b.actualWeight===''){if(old?.actual_weight!=null)actual=null}else{actual=Number(b.actualWeight);if(!Number.isFinite(actual)||actual<=0)fail(400,'الوزن الفعلي غير صالح.')}}
+  return {id,customer_code:customer,country,mode,weight,unit,trip,...(actual===undefined?{}:{actual_weight:actual}),category:b.category===undefined?(old?.category||'عام'):text(b.category,80),ship_date:shipDate,...(step===undefined?{}:{step})};
  })();
 }
 
@@ -312,7 +314,7 @@ export async function handle(req,env){
    const rows=await allRows(db,'sb_shipments?order=created_at.desc,id'+(u.role==='customer'?'&customer_code=ilike.'+encodeURIComponent(u.code):''));
    const trips=u.role==='customer'?[]:await allRows(db,'sb_trips?order=created_at.desc,trip_code,country,mode');
    const counts=new Map();rows.forEach(s=>{const key=[s.trip,s.country,s.mode].join('|');counts.set(key,(counts.get(key)||0)+1)});
-   return json({user:me,users,trips:trips.map(t=>({...publicTrip(t),shipmentCount:counts.get([t.trip_code,t.country,t.mode].join('|'))||0})),shipments:rows.map(s=>({id:s.id,customer:s.customer_code,country:s.country,mode:s.mode,weight:s.weight+' '+s.unit,weightValue:Number(s.weight),unit:s.unit,trip:s.trip,date:s.ship_date||'لم يُحدد',step:Number(s.step),status:states[Number(s.step)]||states[0],...(n=>({photoCount:n,hasPhoto:n>0,hasPhoto2:n>1}))(photoList(s).length),category:s.category||'عام',updatedAt:s.updated_at}))});
+   return json({user:me,users,trips:trips.map(t=>({...publicTrip(t),shipmentCount:counts.get([t.trip_code,t.country,t.mode].join('|'))||0})),shipments:rows.map(s=>({id:s.id,customer:s.customer_code,country:s.country,mode:s.mode,weight:s.weight+' '+s.unit,weightValue:Number(s.weight),actualWeight:s.actual_weight==null?null:Number(s.actual_weight),unit:s.unit,trip:s.trip,date:s.ship_date||'لم يُحدد',step:Number(s.step),status:states[Number(s.step)]||states[0],...(n=>({photoCount:n,hasPhoto:n>0,hasPhoto2:n>1}))(photoList(s).length),category:s.category||'عام',updatedAt:s.updated_at}))});
   }
   if(route==='/api/users'&&method==='POST'){
    const b=await body(req);
