@@ -42,8 +42,14 @@ function renderShipments(){
   if(!groups.length)$('list').innerHTML='<article>لا توجد رحلات أو شحنات تطابق الاختيار.</article>';
   return;
  }
+ // Drawing every shipment at once froze the page, so admins see one card per trip and open one trip at a time.
+ const trip=$('filter-trip')?.value||'',query=$('search').value.trim();
+ if(!trip&&!query)return renderTripCards(rows);
+ const view=JSON.stringify([trip,query,$('filter-country').value,$('filter-mode').value,$('filter-step')?.value]);
+ if(view!==listView){listView=view;listLimit=LIST_PAGE}
  $('list').innerHTML='';
- rows.forEach(s=>{
+ if(trip){const bar=document.createElement('div');bar.className='trip-back';bar.innerHTML=`<button type="button">→ رجوع لكل الرحلات</button><h3>رحلة ${esc(JSON.parse(trip)[0])}</h3>`;bar.querySelector('button').onclick=()=>openTrip('');$('list').appendChild(bar)}
+ rows.slice(0,listLimit).forEach(s=>{
   const card=document.createElement('article');
   card.innerHTML=`<div class="row"><span>${countryTag(s.country)} ← ليبيا · ${modeTag(s.mode)}</span><span class="badge">${esc(s.status)}</span></div><h3 dir="ltr" class="tracking-title">${esc(s.id)}</h3><p class="muted">الزبون: ${esc(s.customer)} · ${wt(s)} · التصنيف: ${esc(s.category||'عام')}</p>${photo(s)}<div class="progress"><span style="width:${s.step*25}%"></span></div><p>الرحلة: <b dir="ltr">${esc(s.trip)}</b> · الوصول المتوقع: ${esc(s.date)}</p><p><label>الحالة<select class="status">${states.map((x,i)=>`<option value="${i}" ${s.step===i?'selected':''}>${x}</option>`).join('')}</select></label></p><div class="shipment-actions"><button type="button" class="primary detail-button">تفاصيل الشحنة</button><button type="button" class="edit-button">تعديل</button><button type="button" class="danger delete-button">حذف الشحنة</button></div><div class="photo-uploads">${photoCount(s)<MAX_PHOTOS?`<label class="photo-upload">إضافة صور (${photoCount(s)}/${MAX_PHOTOS})<input class="photo-input" type="file" multiple accept="image/jpeg,image/png,image/webp" aria-label="إضافة صور للشحنة"></label>`:`<span class="photo-upload photo-full">${MAX_PHOTOS}/${MAX_PHOTOS} صور</span>`}${photoCount(s)?'<button type="button" class="photo-manage">تغيير أو حذف صورة</button>':''}</div>`;
   card.querySelector('.detail-button').onclick=()=>details(s);
@@ -52,7 +58,28 @@ function renderShipments(){
   card.querySelector('.status').onchange=async e=>{const old=s.step;e.target.disabled=true;try{await api('/shipments/'+encodeURIComponent(s.id),'PATCH',{step:Number(e.target.value)});await refresh();notice('تم تحديث حالة الشحنة.')}catch(error){e.target.value=String(old);notice(error.message)}finally{e.target.disabled=false}};
   card.querySelector('.photo-input')?.addEventListener('change',e=>upload(s,e.target));card.querySelector('.photo-manage')?.addEventListener('click',()=>managePhotos(s));$('list').appendChild(card);
  });
- if(!rows.length)$('list').innerHTML='<article>لا توجد شحنات تطابق الاختيار.</article>';
+ if(!rows.length)$('list').insertAdjacentHTML('beforeend','<article>لا توجد شحنات تطابق الاختيار.</article>');
+ if(rows.length>listLimit){const more=document.createElement('button');more.type='button';more.className='primary list-more';more.textContent=`عرض المزيد (باقي ${rows.length-listLimit})`;more.onclick=()=>{listLimit+=LIST_PAGE;renderShipments()};$('list').appendChild(more)}
+ window.SBOps?.enhanceForms();
+}
+
+const LIST_PAGE=100;
+let listView='',listLimit=LIST_PAGE;
+// Same key as tripKey in ops-core.mjs: it is the value of the trip filter.
+const shipmentTripKey=s=>JSON.stringify([s.trip,s.country,s.mode]);
+function openTrip(key){const f=$('filter-trip');if(!f)return;f.value=key;renderShipments();$('result-count')?.scrollIntoView({block:'start'})}
+function renderTripCards(rows){
+ const groups=new Map();
+ rows.forEach(s=>{const k=shipmentTripKey(s);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(s)});
+ const list=[...groups].sort(([,a],[,b])=>String(b[0].trip).localeCompare(String(a[0].trip),'en',{numeric:true}));
+ $('list').innerHTML='';
+ list.forEach(([key,items])=>{
+  const s=items[0],card=document.createElement('article');card.className='trip-card';
+  const steps=states.map((name,i)=>[name,items.filter(x=>x.step===i).length]).filter(x=>x[1]);
+  card.innerHTML=`<div class="row"><span>${countryTag(s.country)} ← ليبيا</span>${modeTag(s.mode,true)}</div><h3>رحلة ${esc(s.trip||'بدون رقم')}</h3>${tripEta(items)}<p class="muted"><b>${items.length}</b> شحنة</p><p>${steps.map(([name,n])=>`<span class="badge">${esc(name)}: ${n}</span>`).join(' ')}</p><button type="button" class="primary trip-open">عرض شحنات الرحلة</button>`;
+  card.querySelector('.trip-open').onclick=()=>openTrip(key);$('list').appendChild(card);
+ });
+ if(!list.length)$('list').innerHTML='<article>لا توجد شحنات تطابق الاختيار.</article>';
  window.SBOps?.enhanceForms();
 }
 

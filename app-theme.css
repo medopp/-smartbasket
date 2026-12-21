@@ -89,4 +89,6 @@ dialog{background:#fffdf9}dialog::backdrop{background:#31557a66}
  #workspace nav button:before{width:23px;height:23px}
  #workspace .filters{grid-template-columns:1fr 1fr}
 }
+/* admin shipments list: one card per trip */
+#list .trip-back{grid-column:1/-1;display:flex;align-items:center;gap:14px;flex-wrap:wrap}#list .trip-back h3{margin:0}#list .list-more{grid-column:1/-1}.trip-card .badge{display:inline-block;margin:2px 0}
 @media print{.logo-stage,.sky-scene{display:none!important}body{background:#fff!important}}
