@@ -71,7 +71,9 @@ function openTrip(key){const f=$('filter-trip');if(!f)return;f.value=key;renderS
 function renderTripCards(rows){
  const groups=new Map();
  rows.forEach(s=>{const k=shipmentTripKey(s);if(!groups.has(k))groups.set(k,[]);groups.get(k).push(s)});
- const list=[...groups].sort(([,a],[,b])=>String(b[0].trip).localeCompare(String(a[0].trip),'en',{numeric:true}));
+ // Latest arrival date first; trips without a date go last. Trip numbers only break ties, since each country numbers its own.
+ const arrival=items=>items.map(x=>x.date).filter(x=>/^\d{4}-\d{2}-\d{2}$/.test(x||'')).sort().at(-1)||'';
+ const list=[...groups].sort(([,a],[,b])=>arrival(b).localeCompare(arrival(a))||String(b[0].trip).localeCompare(String(a[0].trip),'en',{numeric:true}));
  $('list').innerHTML='';
  list.forEach(([key,items])=>{
   const s=items[0],card=document.createElement('article');card.className='trip-card';
